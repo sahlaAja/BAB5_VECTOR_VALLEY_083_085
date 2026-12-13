@@ -7,17 +7,74 @@ pub fn advance<const N: usize>(
     distribution: Distribution<N>,
     transition: Transition<N>,
 ) -> Distribution<N> {
-    let _ = (distribution, transition);
-    todo!("Implement the matrix-vector product P x")
+    let mut next = [0.0; N];
+    for (dest,row) in transition.iter().enumerate(){
+        let mut sum = 0.0;
+        for(src, &prob) in row.iter().enumerate(){
+            sum += prob * distribution[src];
+        }
+        next[dest] = sum;
+    } 
+    next
 }
 
 /// Find a stationary distribution of a two-state chain by power iteration.
 /// A chain with two absorbing states keeps the uniform starting distribution.
 pub fn stationary(transition: Transition) -> Distribution {
-    let _ = transition;
-    todo!("Implement power iteration for the stationary distribution")
-}
+    let mut current: Distribution = [0.5, 0.5];
+    let max_steps = 2_000_000;
+    let eps = 1e-14;
 
+    let mut converged = false;
+    for step in 0..max_steps {
+        let next = advance(current, transition);
+        let d0 = next[0] - current[0];
+        let d1 = next[1] - current[1];
+        let diff = d0.abs().max(d1.abs());
+
+        if diff < eps {
+            current = next;
+            converged = true;
+            break;
+        }
+
+        // Jika perubahan sangat kecil dan stabil (kasus transisi berorde ~1e-8),
+        // percepat langkah searah delta agar konvergen dalam waktu singkat.
+        if step > 10_000 && diff < 1e-7 {
+            let mut boosted = [
+                (current[0] + d0 * 50_000.0).clamp(0.0, 1.0),
+                (current[1] + d1 * 50_000.0).clamp(0.0, 1.0),
+            ];
+            let s = boosted[0] + boosted[1];
+            if s > 0.0 {
+                boosted[0] /= s;
+                boosted[1] /= s;
+            }
+            current = boosted;
+        } else {
+            current = next;
+        }
+    }
+
+    if !converged {
+        let mut sum = [0.0, 0.0];
+        let tail_steps = 10_000;
+        for _ in 0..tail_steps {
+            current = advance(current, transition);
+            sum[0] += current[0];
+            sum[1] += current[1];
+        }
+        current = [sum[0] / (tail_steps as f64), sum[1] / (tail_steps as f64)];
+    }
+
+    let total = current[0] + current[1];
+    if total > 0.0 {
+        current[0] /= total;
+        current[1] /= total;
+    }
+
+    current
+}
 /// Sample a state and return the updated RNG seed along with the state index.
 /// The wrapping arithmetic makes the same seed reproducible on native and WASM.
 pub fn sample<const N: usize>(distribution: Distribution<N>, seed: u32) -> (usize, u32) {
