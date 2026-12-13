@@ -21,60 +21,46 @@ pub fn advance<const N: usize>(
 /// Find a stationary distribution of a two-state chain by power iteration.
 /// A chain with two absorbing states keeps the uniform starting distribution.
 pub fn stationary(transition: Transition) -> Distribution {
-    let mut current: Distribution = [0.5, 0.5];
-    let max_steps = 2_000_000;
-    let eps = 1e-14;
+    let mut power = transition;
 
-    let mut converged = false;
-    for step in 0..max_steps {
-        let next = advance(current, transition);
-        let d0 = next[0] - current[0];
-        let d1 = next[1] - current[1];
-        let diff = d0.abs().max(d1.abs());
+    // Penguadratan berulang (repeated squaring): P -> P^2 -> P^4 -> ... -> P^(2^k)
+    // Maksimal 64 iterasi (hingga P^(2^64)), cukup untuk rantai yang sangat lambat sekalipun.
+    for _ in 0..64 {
+        let mut next = [
+            [
+                power[0][0] * power[0][0] + power[0][1] * power[1][0],
+                power[0][0] * power[0][1] + power[0][1] * power[1][1],
+            ],
+            [
+                power[1][0] * power[0][0] + power[1][1] * power[1][0],
+                power[1][0] * power[0][1] + power[1][1] * power[1][1],
+            ],
+        ];
 
-        if diff < eps {
-            current = next;
-            converged = true;
+        // Normalisasi tiap kolom agar jumlah probabilitas tiap kolom tetap 1.0
+        // sehingga galat pembulatan floating-point tidak terakumulasi.
+        let col0 = next[0][0] + next[1][0];
+        let col1 = next[0][1] + next[1][1];
+        if col0 > 0.0 {
+            next[0][0] /= col0;
+            next[1][0] /= col0;
+        }
+        if col1 > 0.0 {
+            next[0][1] /= col1;
+            next[1][1] /= col1;
+        }
+
+        // Berhenti lebih awal jika matriks tidak lagi berubah pada presisi f64.
+        if next == power {
             break;
         }
-
-        // Jika perubahan sangat kecil dan stabil (kasus transisi berorde ~1e-8),
-        // percepat langkah searah delta agar konvergen dalam waktu singkat.
-        if step > 10_000 && diff < 1e-7 {
-            let mut boosted = [
-                (current[0] + d0 * 50_000.0).clamp(0.0, 1.0),
-                (current[1] + d1 * 50_000.0).clamp(0.0, 1.0),
-            ];
-            let s = boosted[0] + boosted[1];
-            if s > 0.0 {
-                boosted[0] /= s;
-                boosted[1] /= s;
-            }
-            current = boosted;
-        } else {
-            current = next;
-        }
+        power = next;
     }
 
-    if !converged {
-        let mut sum = [0.0, 0.0];
-        let tail_steps = 10_000;
-        for _ in 0..tail_steps {
-            current = advance(current, transition);
-            sum[0] += current[0];
-            sum[1] += current[1];
-        }
-        current = [sum[0] / (tail_steps as f64), sum[1] / (tail_steps as f64)];
-    }
-
-    let total = current[0] + current[1];
-    if total > 0.0 {
-        current[0] /= total;
-        current[1] /= total;
-    }
-
-    current
+    // Kalikan P^(2^k) dengan distribusi awal seragam [0.5, 0.5].
+    advance([0.5, 0.5], power)
 }
+
 /// Sample a state and return the updated RNG seed along with the state index.
 /// The wrapping arithmetic makes the same seed reproducible on native and WASM.
 pub fn sample<const N: usize>(distribution: Distribution<N>, seed: u32) -> (usize, u32) {
